@@ -8,10 +8,8 @@ from model.nets.model_aug import UrbanModelAug
 
 class UrbanModelAugWithoutVis(UrbanModelAug):
     """
-    Ablation variant: W/o Vis (removes visitor profile information).
-
-    Implementation: reuse the main model architecture but force use_vis=False in the
-    interaction layer. All other modules remain unchanged.
+    消融：去掉访客画像。输入和注意力 Key 都不再使用 vis，其余与主模型一致。
+    检验的是访客模态的贡献。
     """
 
     def __init__(

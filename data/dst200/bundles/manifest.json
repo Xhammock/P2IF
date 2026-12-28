@@ -1,0 +1,24 @@
+[
+  {
+    "path": "data/dst200/weekday/features.csv",
+    "sha256": "33dec6b40ba5b6846b2a71e483b9f7fc4af91559dc1bb0a8d7b5fc28b9803af9",
+    "parts": [
+      "features.csv.gz.00",
+      "features.csv.gz.01"
+    ]
+  },
+  {
+    "path": "data/dst200/weekday/Spatial_Adjacency/adjacency_matrix.csv",
+    "sha256": "ec7c1972b30e20d80e948fef81a00c2c879ec9f1399be3bde260a0cc76a9407d",
+    "parts": [
+      "adjacency_matrix.csv.gz.00"
+    ]
+  },
+  {
+    "path": "data/dst200/weekday/OD_Aajacency/od_202412_clean_d1km_dst200.csv",
+    "sha256": "37ddab51aef5f4430307ebc31bcc1b18cc54640699b02fba052745a2e398bc15",
+    "parts": [
+      "od_202412_clean_d1km_dst200.csv.gz.00"
+    ]
+  }
+]
