@@ -29,11 +29,12 @@ class FeedForward(nn.Module):
 
 class UrbanModelAugWithoutInteraction(nn.Module):
     """
-    Ablation variant: W/o Interaction (removes per-modality interaction).
+    消融：去掉注意力头的模态分工，交互编码器本身保留。
 
-    - Spatial layer: GraphSAGE (same as main model)
-    - Interaction layer: map all modalities to fused space, single ODCrossAttentionUnified pass
-    - Training: view augmentation and Spatial-aware NT-Xent (same as main model)
+    - 空间层：GraphSAGE（与主模型一致）
+    - 交互层：所有 head 共用同一套融合 Key，不再按 POI / 访客 / 街景分头
+    - 训练：保留视图增强与邻域约束对比学习
+    它不检验「去掉人口—场所交互」。
     """
 
     def __init__(
@@ -87,7 +88,7 @@ class UrbanModelAugWithoutInteraction(nn.Module):
 
         self.spatial = SpatialSAGE(in_dim, hidden_dim, num_layers=sage_layers, dropout=dropout)
 
-        # Query still uses res subspace (same as main model)
+        # Query 仍使用 res 子空间（与主模型一致）
         self.q_dim = dims["res"]
         self.poi_dim = actual_poi_dim
         self.vis_dim = actual_vis_dim

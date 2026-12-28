@@ -1,0 +1,62 @@
+{
+  "seed": 42,
+  "data": {
+    "root": "data/dst200/weekday",
+    "feature_file": "features.csv",
+    "spatial_adj": "Spatial_Adjacency/adjacency_matrix.csv",
+    "spatial_ids": "Spatial_Adjacency/adjacency_ids.txt",
+    "od_matrix": "OD_Aajacency/Flow_matrix_weekday.csv",
+    "od_edgelist": "OD_Aajacency/od_202412_clean_d1km_dst200.csv",
+    "top_k_od": null,
+    "use_street": true,
+    "dims": {
+      "poi": 155,
+      "res": 28,
+      "vis": 28,
+      "street": 768
+    }
+  },
+  "model": {
+    "hidden_dim": 256,
+    "sage_layers": 2,
+    "spatial_encoder": "gat",
+    "gat_layers": 2,
+    "contrastive_target": "fusion",
+    "n_heads": 4,
+    "dropout": 0.1,
+    "proj_dim": 128,
+    "feat_drop_ratio": 0.0,
+    "edge_drop_ratio": 0.0,
+    "noise_std": 0.0,
+    "tau": 0.1,
+    "street_proj_dim": 128,
+    "od_mask_topk": 0,
+    "mask_spatial_neighbors": false,
+    "flow_rank_weight": 1.0,
+    "od_decor_weight": 0.1,
+    "z_rank_weight": 1.0,
+    "fuse_detach": false,
+    "flow_logit_scale": 1.0,
+    "use_gated_input_skip": true,
+    "feat_recon_weight": 1.5,
+    "use_poi": true,
+    "use_vis": true,
+    "use_street": true
+  },
+  "optim": {
+    "lr": 0.0001,
+    "weight_decay": 0.0,
+    "scheduler": {
+      "type": "CosineAnnealingLR",
+      "min_lr": 1e-06,
+      "step_size": 100,
+      "gamma": 0.5
+    }
+  },
+  "train": {
+    "epochs": 300,
+    "save_every": 10,
+    "patience": 20,
+    "out_dir": "checkpoints"
+  }
+}

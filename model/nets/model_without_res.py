@@ -31,11 +31,11 @@ class FeedForward(nn.Module):
 
 class UrbanModelAugFullQuery(nn.Module):
     """
-    Two-stage architecture: spatial GraphSAGE + OD cross-attention + projection head.
-    Uses view-augmented contrastive learning (Spatial-aware NT-Xent).
+    两级结构：空间 GraphSAGE + OD 交叉注意力 + 投影头
+    使用视图增强的对比学习（Spatial-aware NT-Xent）
 
-    Ablation variant: use full embedding (h_spatial) as query instead of res subspace
-    to remove the effect of the res component.
+    消融：Query 使用完整空间表征，而不是居民子空间。
+    居民特征仍进入空间编码器。本实验只检验「Query 是否限制在居民子空间」。
     """
 
     def __init__(
@@ -47,24 +47,24 @@ class UrbanModelAugFullQuery(nn.Module):
         dropout: float = 0.1,
         proj_dim: int = 128,
         loss_weight: Dict[str, float] | None = None,
-        # View augmentation parameters
+        # 视图增强参数
         feat_drop_ratio: float = 0.1,
         edge_drop_ratio: float = 0.075,
         noise_std: float = 0.01,
         tau: float = 0.1,  # NT-Xent temperature
-        # Spatial-aware NT-Xent: additionally mask strong OD neighbors
-        # od_mask_topk == -1: mask all node pairs with flow > 0
-        # od_mask_topk > 0: mask top-k neighbors by flow per node
-        # od_mask_topk <= 0 (and != -1): do not mask OD neighbors
+        # Spatial-aware NT-Xent：额外屏蔽 OD 强邻居
+        # od_mask_topk == -1: 屏蔽所有有流量的节点对（flow > 0）
+        # od_mask_topk > 0: 屏蔽每个节点流量最大的 top-k 个邻居
+        # od_mask_topk <= 0 (且 != -1): 不屏蔽OD邻居
         od_mask_topk: int = 200,
-        # Ablation: toggle feature modalities
+        # 消融实验参数：控制是否使用某个特征模态
         use_poi: bool = True,
         use_vis: bool = True,
         use_street: bool = True,
     ):
         super().__init__()
         self.dims = dims
-        # Ablation: actual dims from use_poi, use_vis, use_street
+        # 消融实验：根据use_poi、use_vis和use_street参数调整实际使用的维度
         self.use_poi = use_poi
         self.use_vis = use_vis
         self.use_street = use_street
@@ -72,28 +72,28 @@ class UrbanModelAugFullQuery(nn.Module):
         actual_vis_dim = dims["vis"] if use_vis else 0
         actual_street_dim = dims.get("street", 0) if use_street else 0
         in_dim = actual_poi_dim + dims["res"] + actual_vis_dim + actual_street_dim
-        
-        # Original dims for slicing full feature vectors
+
+        # 保存原始维度信息，用于从完整特征中提取需要的部分
         self.original_poi_dim = dims["poi"]
         self.original_vis_dim = dims["vis"]
         self.original_street_dim = dims.get("street", 0)
         self.res_dim = dims["res"]
         self.street_dim = actual_street_dim
 
-        # View augmentation parameters
+        # 视图增强参数
         self.tau = tau
         self.feat_drop_ratio = feat_drop_ratio
         self.edge_drop_ratio = edge_drop_ratio
         self.noise_std = noise_std
         self.od_mask_topk = int(od_mask_topk)
 
-        # Spatial-aware NT-Xent: cache allow mask (non-neighbor=True; neighbor/self=False)
-        # Built lazily from original spatial graph in forward; follows device
+        # Spatial-aware NT-Xent：缓存"允许作为负样本"的mask（非邻居=True，邻居/自身=False）
+        # 注意：会在forward里根据传入的原始空间图懒构建，并随device迁移
         self._spatial_allow_mask: torch.Tensor | None = None
         self._spatial_allow_mask_num_nodes: int | None = None
         self._spatial_allow_mask_num_edges: int | None = None
 
-        # OD allow mask (per-node top-k flow neighbors masked)
+        # OD allow mask（按每个节点 top-k flow 选邻居并屏蔽）
         self._od_allow_mask: torch.Tensor | None = None
         self._od_allow_mask_num_nodes: int | None = None
         self._od_allow_mask_num_edges: int | None = None
@@ -101,16 +101,16 @@ class UrbanModelAugFullQuery(nn.Module):
         self.spatial = SpatialSAGE(
             in_dim, hidden_dim, num_layers=sage_layers, dropout=dropout)
 
-        # Use full hidden_dim as query dim, not res subspace
+        # 关键修改：使用完整的 hidden_dim 作为查询维度，而不是 res 子空间
         self.q_dim = hidden_dim
-        # Actual dims after ablation flags
+        # 使用实际维度（考虑消融实验）
         self.poi_dim = actual_poi_dim
         self.vis_dim = actual_vis_dim
         self.street_dim = actual_street_dim
         self.fused_dim = self.poi_dim + self.vis_dim + self.street_dim
 
         self.attn = ODCrossAttention(
-            in_q_dim=self.q_dim,  # hidden_dim, not res_dim
+            in_q_dim=self.q_dim,  # 使用 hidden_dim 而不是 res_dim
             in_poi_dim=self.poi_dim,
             in_vis_dim=self.vis_dim,
             in_street_dim=self.street_dim,
@@ -123,8 +123,8 @@ class UrbanModelAugFullQuery(nn.Module):
         self.ffn_od = FeedForward(hidden_dim, dropout)
 
         self.proj = ProjectionHead(hidden_dim, hidden_dim, proj_dim)
-        # Map spatial output to Query / per-modality Key-Value dims
-        # q_proj: hidden_dim -> hidden_dim (full embedding)
+        # 将空间层输出映射到 Query / 各模态 KeyValue 所需维度
+        # 关键修改：q_proj 从 hidden_dim 映射到 hidden_dim（完整embedding）
         self.q_proj = nn.Linear(hidden_dim, self.q_dim)  # hidden_dim -> hidden_dim
         self.poi_proj = nn.Linear(hidden_dim, self.poi_dim) if self.poi_dim > 0 else None
         self.vis_proj = nn.Linear(hidden_dim, self.vis_dim) if self.vis_dim > 0 else None
@@ -132,13 +132,13 @@ class UrbanModelAugFullQuery(nn.Module):
             hidden_dim, self.street_dim) if self.street_dim > 0 else None
 
     def forward(self, batch: Dict[str, torch.Tensor]) -> Tuple[torch.Tensor, Dict]:
-        # Build two augmented views
+        # 生成两个增强视图
         view1_spatial, view1_od, view1_feat = self._create_view1(
             batch["g_spatial"], batch["g_od"], batch["feat"])
         view2_spatial, view2_od, view2_feat = self._create_view2(
             batch["g_spatial"], batch["g_od"], batch["feat"])
 
-        # Encode each view separately
+        # 对两个视图分别编码
         batch_v1 = {"g_spatial": view1_spatial,
                     "g_od": view1_od, "feat": view1_feat}
         batch_v2 = {"g_spatial": view2_spatial,
@@ -146,17 +146,17 @@ class UrbanModelAugFullQuery(nn.Module):
         h_spatial_v1, h_od_v1, z_v1 = self._encode(batch_v1)
         h_spatial_v2, h_od_v2, z_v2 = self._encode(batch_v2)
 
-        # Spatial-aware NT-Xent: mask from original spatial/OD graphs (not drop-edge views)
-        # - spatial neighbors are not negatives
-        # - strong OD neighbors (per-node top-k flow) are not negatives
+        # Spatial-aware NT-Xent：使用"原始空间图/OD图"构建mask（不基于dropedge后的图）
+        # - 空间邻居不作为负样本
+        # - OD 强邻居（每个节点 top-k flow）不作为负样本
         self._ensure_spatial_allow_mask(
             batch["g_spatial"], device=z_v1.device)
         self._ensure_od_allow_mask(batch["g_od"], device=z_v1.device)
 
-        # Contrastive loss (z_v1, z_v2 L2-normalized in _encode)
+        # 计算对比损失（z_v1和z_v2已在_encode中L2归一化）
         loss, info = self._contrastive_loss(z_v1, z_v2)
 
-        # Use view-1 encoding as primary output (inference)
+        # 使用v1的编码作为主要输出（用于推理）
         info.update({
             "h_spatial": h_spatial_v1,
             "h_od": h_od_v1,
@@ -166,43 +166,43 @@ class UrbanModelAugFullQuery(nn.Module):
 
     def encode(self, batch: Dict[str, torch.Tensor]) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """
-        Return spatial output, OD output, and L2-normalized projection z.
-        For inference/visualization; caller should use no_grad.
-        No data augmentation at inference time.
+        返回空间层输出、OD 层输出以及最终投影后的表征 z（已 L2 归一化）。
+        用于推理/可视化，外部需保证 no_grad。
+        推理时不使用数据增强。
         """
         h_spatial, h_od, z = self._encode(batch)
         return h_spatial, h_od, z
 
     def _extract_features(self, feats: torch.Tensor) -> torch.Tensor:
         """
-        Slice required parts from full features (ablation-aware).
-        Full layout: [poi, res, vis, street]
+        从完整的特征向量中提取需要的部分（支持消融实验）。
+        完整特征格式：[poi, res, vis, street]
         """
         parts = []
         start_idx = 0
-        
-        # POI features
+
+        # POI特征
         if self.use_poi:
             parts.append(feats[:, start_idx:start_idx + self.original_poi_dim])
         start_idx += self.original_poi_dim
-        
-        # Res features (always used as spatial encoder input)
+
+        # Res特征（总是使用，因为需要输入到spatial encoder）
         parts.append(feats[:, start_idx:start_idx + self.res_dim])
         start_idx += self.res_dim
-        
-        # Vis features
+
+        # Vis特征
         if self.use_vis:
             parts.append(feats[:, start_idx:start_idx + self.original_vis_dim])
-        # Always advance index if vis was present in raw features
+        # 无论是否使用vis，都需要跳过这部分索引（如果原始数据中有vis特征）
         start_idx += self.original_vis_dim
-        
-        # Street-view features
+
+        # Street特征（街景）
         if self.use_street and self.original_street_dim > 0:
             parts.append(feats[:, start_idx:start_idx + self.original_street_dim])
-        # Always advance index if street was present in raw features
+        # 无论是否使用street，都需要跳过这部分索引（如果原始数据中有street特征）
         if self.original_street_dim > 0:
             start_idx += self.original_street_dim
-        
+
         return torch.cat(parts, dim=-1) if len(parts) > 0 else feats
 
     def _encode(self, batch: Dict[str, torch.Tensor]) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
@@ -211,36 +211,37 @@ class UrbanModelAugFullQuery(nn.Module):
         feats = batch["feat"]
         device = feats.device
 
-        # Ablation: slice features from full vector
+        # 消融实验：从完整特征中提取需要的部分
         feats = self._extract_features(feats)
 
         # Spatial encoder
         h_spatial = self.spatial(g_spatial, feats)
         h_spatial = self.ffn_spatial(h_spatial)
 
-        # Full h_spatial as query (not res subspace)
-        # Q: full embedding; K: poi+vis+street (attention scores only); Value: h_spatial
-        q_in = self.q_proj(h_spatial)  # hidden_dim -> hidden_dim (full embedding)
-        
+        # 关键修改：使用完整的 h_spatial 作为查询向量，而不是 res 子空间
+        # Q 使用完整的 embedding (h_spatial)，K 用 poi+vis+street 子空间（仅用于计算注意力分数）
+        # Value 使用整体特征 h_spatial
+        q_in = self.q_proj(h_spatial)  # hidden_dim -> hidden_dim（完整embedding）
+
         if self.poi_proj is not None:
             poi_in = self.poi_proj(h_spatial)
         else:
             poi_in = torch.zeros(
                 (h_spatial.shape[0], 0), device=h_spatial.device, dtype=h_spatial.dtype)
-        
+
         if self.vis_proj is not None:
             vis_in = self.vis_proj(h_spatial)
         else:
             vis_in = torch.zeros(
                 (h_spatial.shape[0], 0), device=h_spatial.device, dtype=h_spatial.dtype)
-        
+
         if self.street_proj is not None:
             street_in = self.street_proj(h_spatial)
         else:
             street_in = torch.zeros(
                 (h_spatial.shape[0], 0), device=h_spatial.device, dtype=h_spatial.dtype)
-        
-        # Fused features: concat all enabled modalities
+
+        # 构建fused特征：拼接所有可用的模态
         fused_parts = []
         if self.poi_dim > 0:
             fused_parts.append(poi_in)
@@ -248,11 +249,11 @@ class UrbanModelAugFullQuery(nn.Module):
             fused_parts.append(vis_in)
         if self.street_dim > 0:
             fused_parts.append(street_in)
-        
+
         if len(fused_parts) > 0:
             fused_in = torch.cat(fused_parts, dim=-1)
         else:
-            # Empty fused tensor if all modalities disabled
+            # 如果所有模态都被禁用，创建一个空的fused特征
             fused_in = torch.zeros(
                 (h_spatial.shape[0], 0), device=h_spatial.device, dtype=h_spatial.dtype)
 
@@ -266,9 +267,9 @@ class UrbanModelAugFullQuery(nn.Module):
 
     def _create_view1(self, g_spatial, g_od, feats: torch.Tensor) -> Tuple:
         """
-        View 1: feature dropout + Gaussian noise.
+        视图1：特征dropout + 高斯噪声
         """
-        # Feature dropout: random feature-dim mask
+        # 特征dropout：随机mask一些特征维度
         if self.training and self.feat_drop_ratio > 0:
             feat_mask = torch.rand(
                 feats.shape, device=feats.device) > self.feat_drop_ratio
@@ -276,12 +277,12 @@ class UrbanModelAugFullQuery(nn.Module):
         else:
             view1_feat = feats
 
-        # Gaussian noise
+        # 添加高斯噪声
         if self.training and self.noise_std > 0:
             noise = torch.randn_like(view1_feat) * self.noise_std
             view1_feat = view1_feat + noise
 
-        # Graph unchanged; update features only
+        # 图结构不变，只更新特征
         view1_spatial = g_spatial.clone()
         view1_spatial.ndata["feat"] = view1_feat.clone()
         view1_od = g_od.clone()
@@ -290,15 +291,15 @@ class UrbanModelAugFullQuery(nn.Module):
 
     def _create_view2(self, g_spatial, g_od, feats: torch.Tensor) -> Tuple:
         """
-        View 2: drop-edge (5%-10%) + Gaussian noise.
+        视图2：dropedge (5%-10%) + 高斯噪声
         """
-        # Gaussian noise on features
+        # 添加高斯噪声到特征
         view2_feat = feats
         if self.training and self.noise_std > 0:
             noise = torch.randn_like(view2_feat) * self.noise_std
             view2_feat = view2_feat + noise
 
-        # Drop-edge: randomly remove edges
+        # DropEdge：随机删除一些边
         view2_spatial = self._drop_edges(g_spatial, self.edge_drop_ratio)
         view2_spatial.ndata["feat"] = view2_feat.clone()
         view2_od = self._drop_edges(g_od, self.edge_drop_ratio)
@@ -307,7 +308,7 @@ class UrbanModelAugFullQuery(nn.Module):
 
     def _drop_edges(self, g, drop_ratio: float):
         """
-        Randomly drop a fraction of edges in the graph.
+        随机删除图中一定比例的边
         """
         if not self.training or drop_ratio <= 0:
             return g.clone()
@@ -318,21 +319,21 @@ class UrbanModelAugFullQuery(nn.Module):
         if num_drop == 0:
             return g.clone()
 
-        # Device from node features
+        # 获取设备信息（从节点特征获取）
         device = g.ndata["feat"].device
 
-        # Random edges to keep
+        # 随机选择要保留的边
         eids = torch.randperm(num_edges, device=device)
         keep_eids = eids[num_drop:].sort()[0]
 
-        # New graph with kept edges only
+        # 创建新图，只保留选中的边
         src, dst = g.edges()
         src_keep = src[keep_eids]
         dst_keep = dst[keep_eids]
         new_g = dgl.graph((src_keep, dst_keep), num_nodes=g.num_nodes())
         new_g.ndata["feat"] = g.ndata["feat"].clone()
 
-        # Copy edge features if present
+        # 保留边特征（如果有）
         if len(g.edata) > 0:
             for key in g.edata:
                 new_g.edata[key] = g.edata[key][keep_eids].clone()
@@ -341,14 +342,14 @@ class UrbanModelAugFullQuery(nn.Module):
 
     def _ensure_spatial_allow_mask(self, g_spatial, device: torch.device) -> None:
         """
-        Build or update spatial non-neighbor allow_mask for NT-Xent.
-        allow_mask[i, j] == True means j may be a negative for i (not a spatial neighbor).
-        Diagonal forced True so positives (labels=arange(N)) remain valid.
+        构建/更新空间非邻居mask（allow_mask），用于在NT-Xent里屏蔽空间邻居负样本。
+        allow_mask[i, j] == True 表示：j 可以作为 i 的负样本（即 i 与 j 在空间图中不相邻）。
+        注意：为了不影响正样本（labels=arange(N)），对角线会强制为 True。
         """
         num_nodes = g_spatial.num_nodes()
         num_edges = g_spatial.num_edges()
 
-        # Reuse cache if valid and on same device
+        # 若缓存有效且device一致，直接复用
         if (
             self._spatial_allow_mask is not None
             and self._spatial_allow_mask.device == device
@@ -357,18 +358,18 @@ class UrbanModelAugFullQuery(nn.Module):
         ):
             return
 
-        # Adjacency with self-loops, then non-neighbors
+        # 构建邻接（含自环），再取非邻居
         adj = torch.zeros((num_nodes, num_nodes),
                           device=device, dtype=torch.bool)
         src, dst = g_spatial.edges()
         src = src.to(device)
         dst = dst.to(device)
         adj[src, dst] = True
-        adj[dst, src] = True  # undirected
-        adj.fill_diagonal_(True)  # self not a negative
+        adj[dst, src] = True  # 无向图
+        adj.fill_diagonal_(True)  # 自身不作为负样本
 
-        allow_mask = ~adj  # True = non-neighbor
-        allow_mask.fill_diagonal_(True)  # keep diagonal for positives
+        allow_mask = ~adj  # True表示非邻居
+        allow_mask.fill_diagonal_(True)  # 但对角线必须保留为True，保证正样本可用
 
         self._spatial_allow_mask = allow_mask
         self._spatial_allow_mask_num_nodes = num_nodes
@@ -376,36 +377,37 @@ class UrbanModelAugFullQuery(nn.Module):
 
     def _ensure_od_allow_mask(self, g_od, device: torch.device) -> None:
         """
-        Build or update OD non-neighbor allow_mask for NT-Xent.
-        OD neighbors: per node i, top-k OD neighbors by flow (undirected), excluded from negatives.
-        allow_mask_od[i, j] == True means j may be a negative (not in i's top-k OD set).
-        Diagonal forced True for positives.
+        构建/更新 OD 非邻居mask（allow_mask），用于在NT-Xent里屏蔽 OD 强邻居负样本。
+        定义 OD 邻居：对每个节点 i，从与 i 相连的 OD 边（忽略方向）中，
+        选择 flow 最大的 top-k 个邻居节点作为"OD 邻居"（不作为负样本）。
+        allow_mask_od[i, j] == True 表示：j 可以作为 i 的负样本（即 j 不是 i 的 top-k OD 邻居）。
+        对角线强制为 True（保证正样本可用）。
         """
         num_nodes = g_od.num_nodes()
         num_edges = g_od.num_edges()
 
-        # od_mask_topk == -1: mask all pairs with positive flow
+        # od_mask_topk == -1: 屏蔽所有有流量的节点对
         if self.od_mask_topk == -1:
-            # Mask all flow-positive pairs
+            # 构建所有有流量的节点对mask
             src, dst = g_od.edges()
             src = src.to(device)
             dst = dst.to(device)
-            
+
             neighbor_mask = torch.zeros(
                 (num_nodes, num_nodes), device=device, dtype=torch.bool)
             neighbor_mask[src, dst] = True
-            neighbor_mask[dst, src] = True  # symmetrize
-            neighbor_mask.fill_diagonal_(True)  # self not a negative
-            
+            neighbor_mask[dst, src] = True  # 对称化
+            neighbor_mask.fill_diagonal_(True)  # 自身不作为负样本
+
             allow_mask = ~neighbor_mask
-            allow_mask.fill_diagonal_(True)  # keep diagonal for positives
-            
+            allow_mask.fill_diagonal_(True)  # 但对角线必须保留为True，保证正样本可用
+
             self._od_allow_mask = allow_mask
             self._od_allow_mask_num_nodes = num_nodes
             self._od_allow_mask_num_edges = num_edges
             return
 
-        # k<=0: do not mask OD neighbors
+        # k<=0：不屏蔽OD邻居
         if self.od_mask_topk <= 0:
             allow_mask = torch.ones(
                 (num_nodes, num_nodes), device=device, dtype=torch.bool)
@@ -415,7 +417,7 @@ class UrbanModelAugFullQuery(nn.Module):
             self._od_allow_mask_num_edges = num_edges
             return
 
-        # Reuse cache if valid and on same device
+        # 缓存有效且device一致，直接复用
         if (
             self._od_allow_mask is not None
             and self._od_allow_mask.device == device
@@ -434,7 +436,7 @@ class UrbanModelAugFullQuery(nn.Module):
             flow = torch.ones((src.numel(),), device=device,
                               dtype=torch.float32)
 
-        # Undirected: include both src->dst and dst->src
+        # 忽略方向：同时加入 src->dst 与 dst->src
         u = torch.cat([src, dst], dim=0)
         v = torch.cat([dst, src], dim=0)
         w = torch.cat([flow, flow], dim=0)
@@ -447,7 +449,7 @@ class UrbanModelAugFullQuery(nn.Module):
         neighbor_mask = torch.zeros(
             (num_nodes, num_nodes), device=device, dtype=torch.bool)
 
-        # Per-node segmented top-k (OK for city grids; vectorize/sparsify for larger graphs)
+        # 逐节点分段取 top-k（城市网格规模通常可接受；需要更大规模可再做向量化/稀疏化）
         start = 0
         for node in range(num_nodes):
             if start >= u_sorted.numel():
@@ -461,7 +463,7 @@ class UrbanModelAugFullQuery(nn.Module):
                 cand_v = v_sorted[start:end]
                 cand_w = w_sorted[start:end]
 
-                # Exclude self
+                # 去掉自身
                 keep = cand_v != node
                 cand_v = cand_v[keep]
                 cand_w = cand_w[keep]
@@ -473,12 +475,12 @@ class UrbanModelAugFullQuery(nn.Module):
                     neighbor_mask[node, top_v] = True
             start = end
 
-        # Symmetrize (OD neighbors treated as undirected)
+        # 对称化（OD 邻居视作无向）
         neighbor_mask = neighbor_mask | neighbor_mask.t()
-        neighbor_mask.fill_diagonal_(True)  # self not a negative
+        neighbor_mask.fill_diagonal_(True)  # 自身不作为负样本
 
         allow_mask = ~neighbor_mask
-        allow_mask.fill_diagonal_(True)  # keep diagonal for positives
+        allow_mask.fill_diagonal_(True)  # 但对角线必须保留为True，保证正样本可用
 
         self._od_allow_mask = allow_mask
         self._od_allow_mask_num_nodes = num_nodes
@@ -486,9 +488,9 @@ class UrbanModelAugFullQuery(nn.Module):
 
     def _contrastive_loss(self, z1: torch.Tensor, z2: torch.Tensor) -> Tuple[torch.Tensor, Dict]:
         """
-        View-augmented contrastive loss.
-        - z1, z2: node representations [N, D] from two views, L2-normalized
-        - Matched nodes are positives; in-batch negatives otherwise
+        基于视图增强的对比损失
+        - z1, z2: 两个视图的节点表征 [N, D]，已L2归一化
+        - 对应节点互为正样本，使用in-batch negatives
         """
         allow_mask = None
         if self._spatial_allow_mask is not None and self._od_allow_mask is not None:
@@ -514,7 +516,7 @@ class UrbanModelAugFullQuery(nn.Module):
         Args:
             z1, z2: [N, D], L2-normalized node representations
             tau: temperature
-            allow_mask: [N, N] bool; True = include in softmax; False = mask (-inf)
+            allow_mask: [N, N] bool，True表示该位置参与softmax；False表示屏蔽（置为-inf）
 
         Returns:
             contrastive loss
@@ -522,7 +524,7 @@ class UrbanModelAugFullQuery(nn.Module):
         logits = torch.matmul(z1, z2.t()) / tau  # [N, N]
 
         if allow_mask is not None:
-            # Mask self + spatial neighbors as negatives (diagonal must stay True for labels)
+            # 屏蔽"自身+空间邻居"作为负样本（但对角线必须是True，否则labels无法对齐）
             logits = logits.masked_fill(~allow_mask, float("-inf"))
 
         labels = torch.arange(z1.size(0), device=z1.device)
